@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pi Media Server</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+
+  <body>
+    <div class="container">
+      <!-- Header -->
+      <div class="header">
+        <h1>🎬 Raspberry Pi Media Server</h1>
+        <p>Browse your storage and play on TV or stream to any device</p>
+      </div>
+
+      <!-- Status -->
+      <div id="status" class="status stopped">Status: Ready - Browse and select a file below</div>
+
+      <!-- Main Panel -->
+      <div class="browser-panel">
+        <!-- File Browser -->
+        <div>
+          <!-- Search Bar -->
+          <div class="search-container">
+            <input type="text" id="searchInput" class="search-input" placeholder="🔍 Search files..."
+              autocomplete="off">
+            <div id="searchResults" class="search-results"></div>
+          </div>
+
+          <!-- Upload Area -->
+          <div class="upload-container" id="uploadContainer">
+            <div class="upload-zone" id="uploadZone">
+              <div class="upload-icon">📤</div>
+              <div class="upload-text">
+                <strong>Drag & Drop files here</strong>
+                <span>or click to browse</span>
+              </div>
+              <input type="file" id="fileInput" class="file-input" multiple>
+            </div>
+            <div id="uploadProgress" class="upload-progress" style="display: none;">
+              <div class="progress-bar" id="progressBar"></div>
+              <div class="progress-text" id="progressText">Uploading...</div>
+            </div>
+          </div>
+
+          <div class="breadcrumb" id="breadcrumb">/home/pi/storage</div>
+          <div class="file-list" id="fileList">Loading files...</div>
+        </div>
+
+        <!-- Control Panel -->
+        <div class="control-panel">
+          <h3>🎮 Playback Mode</h3>
+
+          <!-- Selected File Info -->
+          <div id="selectedFileInfo"
+            style="margin-bottom: 15px; padding: 10px; background: #fff; border-radius: 5px; display: none;">
+            <strong>Selected:</strong><br>
+            <span id="selectedFileName" style="font-size: 12px; word-break: break-all;">None</span>
+          </div>
+
+          <!-- Mode Buttons -->
+          <button class="mode-btn tv-mode btn-disabled" onclick="playOnTV()" id="tvBtn" disabled>
+            📺 Play on TV
+          </button>
+          <button class="mode-btn stream-mode btn-disabled" onclick="startStreaming()" id="streamBtn" disabled>
+            📱 Stream Here
+          </button>
+          <button class="mode-btn gen-sub-btn btn-disabled" onclick="generateSubtitles()" id="genSubBtn" disabled>
+            📝 Generate Subtitles
+          </button>
+
+          <!-- Playback Controls -->
+          <div style="margin-top: 20px;">
+            <h4 style="margin-bottom: 10px;">⏯️ Controls</h4>
+
+            <!-- Play/Pause/Stop -->
+            <div class="playback-controls">
+              <button class="control-btn" onclick="pausePlayback()" id="pauseBtn">⏸️ Pause</button>
+              <button class="control-btn" onclick="resumePlayback()" id="resumeBtn" style="display: none;">▶️
+                Resume</button>
+              <button class="control-btn" onclick="stopPlayback()" id="stopBtn">⏹️ Stop</button>
+            </div>
+
+            <!-- Quick Seek Buttons -->
+            <div class="playback-controls" style="margin-top: 10px;">
+              <button class="control-btn" onclick="seek(-30)">⏪ 30s</button>
+              <button class="control-btn" onclick="seek(-10)">⏪ 10s</button>
+              <button class="control-btn" onclick="seek(10)">10s ⏩</button>
+              <button class="control-btn" onclick="seek(30)">30s ⏩</button>
+            </div>
+
+            <!-- Seek Slider -->
+            <div class="seek-controls">
+              <label style="font-weight: bold; font-size: 13px;">🎯 Seek Position</label>
+              <input type="range" class="time-slider" id="timeSlider" min="0" max="100" value="0" step="1">
+              <div class="time-display">
+                <span id="currentTime">0:00</span>
+                <span id="totalTime">0:00</span>
+              </div>
+
+              <!-- Direct Time Input -->
+              <div class="time-input-group">
+                <input type="text" class="time-input" id="timeInput" placeholder="mm:ss or seconds"
+                  title="Enter time as mm:ss (e.g., 1:30) or seconds (e.g., 90)">
+                <button class="seek-btn" onclick="seekToTime()">Go</button>
+              </div>
+            </div>
+
+            <!-- Volume Controls -->
+            <div class="volume-controls">
+              <label style="font-weight: bold; font-size: 13px;">🔊 Volume</label>
+              <input type="range" class="volume-slider" id="volumeSlider" min="0" max="100" value="100" step="1">
+              <div class="volume-display">
+                <span id="volumeDisplay">100%</span>
+              </div>
+              <div class="volume-buttons">
+                <button class="control-btn" onclick="adjustVolume(-10)">🔉 -10%</button>
+                <button class="control-btn" onclick="setVolume(50)">50%</button>
+                <button class="control-btn" onclick="adjustVolume(10)">🔊 +10%</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Navigation -->
+          <div style="margin-top: 20px; text-align: center;">
+            <button class="control-btn" onclick="goHome()">🏠 Home</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Streaming Section -->
+      <div id="streamingSection" style="display: none;">
+        <h3>📱 Streaming: <span id="streamingFileName"></span></h3>
+        <div style="margin-bottom: 10px;">
+          <button class="control-btn" onclick="toggleFullscreen()">📺 Fullscreen</button>
+          <button class="control-btn" onclick="toggleSubtitles()" id="toggleSubtitlesBtn">Subtitles Off</button>
+          <button class="control-btn" onclick="stopPlayback()">⏹️ Stop Streaming</button>
+        </div>
+        <video id="videoPlayer" class="video-player" controls width="100%" playsinline preload="metadata">
+          Your browser does not support the video tag.
+        </video>
+        <div style="margin-top: 10px; font-size: 14px; color: #666;">
+          💡 Tip: Use the browser's native video controls for playback, seeking, and subtitles
+        </div>
+      </div>
+    </div>
+
+  <!-- Scripts -->
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="app.js"></script>
+  </body>
+
+</html>
