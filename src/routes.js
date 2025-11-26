@@ -9,6 +9,12 @@ const { spawn } = require('child_process');
 
 const router = express.Router();
 
+// Track active subtitle generation job for state sync with clients
+let activeSubtitleJob = null;
+
+// Export function to get active job (for socket connection handler)
+router.getActiveSubtitleJob = () => activeSubtitleJob;
+
 // Configure multer for file uploads
 const storage = multer.diskStorage({
   destination: function (req, file, cb) {
@@ -390,6 +396,14 @@ router.post('/api/generate-subtitles', (req, res) => {
     return res.status(403).json({ error: 'Access denied' });
   }
 
+  // Check if a job is already running
+  if (activeSubtitleJob) {
+    return res.status(409).json({
+      error: 'A subtitle generation is already in progress',
+      currentFile: activeSubtitleJob.file
+    });
+  }
+
   const base = path.resolve(__dirname, '..');
   const venvPython = path.join(base, '.venv-stable-ts', 'bin', 'python');
   const pythonExec = fs.existsSync(venvPython) ? venvPython : 'python3';
@@ -399,43 +413,66 @@ router.post('/api/generate-subtitles', (req, res) => {
   const fileName = path.basename(resolvedPath);
   const io = req.app.get('io');
 
-  // Emit start event
-  if (io) {
-    io.emit('subtitles-progress', {
-      status: 'started',
-      file: fileName,
-      path: resolvedPath,
-      message: 'Subtitle generation started'
-    });
-  }
-
   try {
     const child = spawn(pythonExec, args, { cwd: base, detached: true });
-    
+
+    // Track the active job
+    activeSubtitleJob = {
+      file: fileName,
+      path: resolvedPath,
+      status: 'started',
+      message: 'Subtitle generation started',
+      progress: 0,
+      pid: child.pid,
+      startTime: Date.now()
+    };
+
+    // Emit start event
+    if (io) {
+      io.emit('subtitles-progress', { ...activeSubtitleJob });
+    }
+
     // Parse output for progress updates
-    const parseProgress = (data) => {
-      const text = data.toString();
-      let progressEvent = null;
-      
-      if (text.includes('Extracting audio')) {
-        progressEvent = { status: 'extracting', message: 'Extracting audio from video...' };
-      } else if (text.includes('Transcribing audio')) {
-        progressEvent = { status: 'transcribing', message: 'Transcribing audio (this may take a while)...' };
-      } else if (text.includes('Subtitle generated') || text.includes('Moved SRT')) {
-        progressEvent = { status: 'finalizing', message: 'Finalizing subtitles...' };
-      } else if (text.includes('SRT already exists')) {
-        progressEvent = { status: 'exists', message: 'Subtitles already exist for this file' };
-      }
-      
-      if (progressEvent && io) {
-        io.emit('subtitles-progress', {
-          ...progressEvent,
-          file: fileName,
-          path: resolvedPath
-        });
+    const emitProgress = (updates) => {
+      Object.assign(activeSubtitleJob, updates);
+      if (io) {
+        io.emit('subtitles-progress', { ...activeSubtitleJob });
       }
     };
-    
+
+    const parseProgress = (data) => {
+      const text = data.toString();
+
+      // Parse transcription progress percentage (e.g., "Transcribe:  45%|████")
+      const progressMatch = text.match(/Transcribe:\s+(\d+)%/);
+      if (progressMatch) {
+        const percent = parseInt(progressMatch[1], 10);
+        emitProgress({
+          status: 'transcribing',
+          progress: percent,
+          message: `Transcribing: ${percent}%`
+        });
+        return;
+      }
+
+      // Parse loading model
+      if (text.includes('Loading Whisper') || text.includes('Loaded Whisper')) {
+        emitProgress({ status: 'loading', message: 'Loading Whisper model...' });
+      } else if (text.includes('Extracting audio')) {
+        emitProgress({ status: 'extracting', message: 'Extracting audio from video...' });
+      } else if (text.includes('Transcribing audio') || text.includes('Calling stable-ts')) {
+        emitProgress({ status: 'transcribing', progress: 0, message: 'Starting transcription...' });
+      } else if (text.includes('Detected language:')) {
+        const langMatch = text.match(/Detected language:\s*(\w+)/i);
+        const lang = langMatch ? langMatch[1] : 'unknown';
+        emitProgress({ status: 'transcribing', message: `Language detected: ${lang}` });
+      } else if (text.includes('Saved:') || text.includes('Subtitle generated') || text.includes('Moved SRT')) {
+        emitProgress({ status: 'finalizing', progress: 100, message: 'Saving subtitle file...' });
+      } else if (text.includes('SRT already exists')) {
+        emitProgress({ status: 'exists', message: 'Subtitles already exist for this file' });
+      }
+    };
+
     child.stdout.on('data', (data) => {
       console.log(`[subtitles stdout] ${data}`);
       parseProgress(data);
@@ -446,23 +483,37 @@ router.post('/api/generate-subtitles', (req, res) => {
     });
     child.on('close', (code) => {
       console.log(`generate_subtitles finished with code ${code}`);
+      const wasCancelled = activeSubtitleJob && activeSubtitleJob.cancelled;
+
       if (io) {
         io.emit('subtitles-progress', {
-          status: code === 0 ? 'completed' : 'error',
           file: fileName,
           path: resolvedPath,
+          status: wasCancelled ? 'cancelled' : (code === 0 ? 'completed' : 'error'),
+          progress: code === 0 ? 100 : activeSubtitleJob?.progress || 0,
           code,
-          message: code === 0 ? 'Subtitles generated successfully!' : `Subtitle generation failed (code: ${code})`
+          message: wasCancelled ? 'Subtitle generation cancelled' :
+                   (code === 0 ? 'Subtitles generated successfully!' : `Subtitle generation failed (code: ${code})`)
         });
         // Also emit the legacy event for backwards compatibility
         io.emit('subtitles-generated', { path: resolvedPath, code });
       }
+
+      // Clear the active job
+      activeSubtitleJob = null;
     });
+
+    child.on('error', (err) => {
+      console.error('Child process error:', err);
+      activeSubtitleJob = null;
+    });
+
     child.unref();
 
-    return res.json({ success: true, message: 'Subtitle generation started' });
+    return res.json({ success: true, message: 'Subtitle generation started', pid: child.pid });
   } catch (err) {
     console.error('Error spawning subtitle generator:', err);
+    activeSubtitleJob = null;
     if (io) {
       io.emit('subtitles-progress', {
         status: 'error',
@@ -472,5 +523,56 @@ router.post('/api/generate-subtitles', (req, res) => {
       });
     }
     return res.status(500).json({ error: 'Failed to start subtitle generation', details: err.message });
+  }
+});
+
+// Get current subtitle generation status
+router.get('/api/subtitle-status', (req, res) => {
+  if (activeSubtitleJob) {
+    res.json({ active: true, ...activeSubtitleJob });
+  } else {
+    res.json({ active: false });
+  }
+});
+
+// Cancel active subtitle generation
+router.post('/api/cancel-subtitles', (req, res) => {
+  if (!activeSubtitleJob) {
+    return res.status(400).json({ error: 'No subtitle generation in progress' });
+  }
+
+  const { pid, file } = activeSubtitleJob;
+
+  try {
+    // Mark as cancelled before killing
+    activeSubtitleJob.cancelled = true;
+
+    // Kill the process group (negative PID kills process group)
+    process.kill(-pid, 'SIGTERM');
+
+    // Also try to kill any stable-ts child processes
+    const { execSync } = require('child_process');
+    try {
+      execSync(`pkill -P ${pid} 2>/dev/null || true`);
+      execSync(`pkill -f "stable-ts.*${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}" 2>/dev/null || true`);
+    } catch (e) {
+      // Ignore pkill errors
+    }
+
+    const io = req.app.get('io');
+    if (io) {
+      io.emit('subtitles-progress', {
+        status: 'cancelled',
+        file: activeSubtitleJob.file,
+        path: activeSubtitleJob.path,
+        message: 'Subtitle generation cancelled by user'
+      });
+    }
+
+    activeSubtitleJob = null;
+    res.json({ success: true, message: 'Subtitle generation cancelled' });
+  } catch (err) {
+    console.error('Error cancelling subtitle generation:', err);
+    res.status(500).json({ error: 'Failed to cancel', details: err.message });
   }
 });

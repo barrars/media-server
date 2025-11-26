@@ -29,6 +29,18 @@ export function initializeEventListeners(deps = {}) {
     if (typeof setVolume === 'function') setVolume(parseInt(e.target.value));
   });
 
+  // Mouse wheel support for volume slider
+  const volumeControls = document.querySelector('.volume-controls');
+  volumeControls.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const currentVol = parseInt(volumeSlider.value);
+    const delta = e.deltaY < 0 ? 5 : -5; // Scroll up = increase, scroll down = decrease
+    const newVol = Math.max(0, Math.min(100, currentVol + delta));
+    volumeSlider.value = newVol;
+    updateVolumeDisplay(newVol);
+    if (typeof setVolume === 'function') setVolume(newVol);
+  }, { passive: false });
+
   // Initialize volume display
   updateVolumeDisplay(100);
 
@@ -43,7 +55,8 @@ export function updateVolumeDisplay(volume) {
   document.getElementById('volumeDisplay').textContent = volume + '%';
 
   const slider = document.getElementById('volumeSlider');
-  slider.style.background = `linear-gradient(to right, #667eea 0%, #667eea ${volume}%, #ddd ${volume}%, #ddd 100%)`;
+  // Horizontal gradient for all breakpoints
+  slider.style.background = `linear-gradient(to right, #788978 0%, #788978 ${volume}%, #d9d3c6 ${volume}%, #d9d3c6 100%)`;
 }
 
 export function resetControls() {

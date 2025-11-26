@@ -4,8 +4,10 @@ import { loadFiles } from './fileBrowser.js';
 export function initializeUpload() {
   const uploadZone = document.getElementById('uploadZone');
   const fileInput = document.getElementById('fileInput');
+  const uploadBtnMobile = document.getElementById('uploadBtnMobile');
+  const fileInputMobile = document.getElementById('fileInputMobile');
 
-  // Click to upload
+  // Desktop: Click to upload
   uploadZone.addEventListener('click', (e) => {
     if (e.target !== fileInput) {
       fileInput.click();
@@ -16,7 +18,18 @@ export function initializeUpload() {
     handleFiles(e.target.files);
   });
 
-  // Drag and drop
+  // Mobile: Button upload
+  uploadBtnMobile.addEventListener('click', (e) => {
+    if (e.target !== fileInputMobile) {
+      fileInputMobile.click();
+    }
+  });
+
+  fileInputMobile.addEventListener('change', (e) => {
+    handleFiles(e.target.files);
+  });
+
+  // Drag and drop (desktop)
   uploadZone.addEventListener('dragover', (e) => {
     e.preventDefault();
     uploadZone.classList.add('dragover');
@@ -45,10 +58,11 @@ export async function handleFiles(files) {
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
     const formData = new FormData();
-    formData.append('file', file);
+    // uploadPath must be appended BEFORE file for multer to access it in destination
     formData.append('uploadPath', state.currentPath);
+    formData.append('file', file);
 
-    progressText.textContent = `Uploading ${file.name} (${i + 1}/${files.length})...`;
+    progressText.textContent = `Uploading ${file.name} to ${state.currentPath} (${i + 1}/${files.length})...`;
     progressBar.style.width = '0%';
 
     try {

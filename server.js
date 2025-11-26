@@ -16,7 +16,10 @@ app.use(express.json());
 
 // Request logging - useful during debugging and local testing
 app.use((req, res, next) => {
-  try { console.log(`REQ: ${req.method} ${req.path} ${JSON.stringify(req.query || {})}`); } catch (e) { /* ignore */ }
+  try { console.log(`REQ: ${req.method} ${req.path} ${JSON.stringify(req.query || {})}`); } catch (e) {
+    //log error?
+    console.error('Error logging request:', e);
+  }
   next();
 });
 

@@ -11,6 +11,9 @@ pnpm-debug.log*
 # Generated subtitles
 subtitles/
 
+# Fonts (licensed/private)
+public/font/
+
 # Python bytecode
 __pycache__/
 *.py[cod]
